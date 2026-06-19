@@ -1,0 +1,349 @@
+<script>
+/* =====================================================================
+ *  iDESA - Client (SPA). LAZY LOAD: data fitur diambil hanya saat dipilih.
+ * ===================================================================== */
+var PALETTE = {
+  blue:'#1f5fbf', blueLite:'#5b8de0', teal:'#16b8c4', green:'#27c498',
+  pink:'#e8366b', purple:'#8a5cd6', orange:'#f0883e', gray:'#cdd5e3',
+  track:'#e9edf4'
+};
+var charts = {};          // simpan instance Chart utk destroy
+var cache = {};           // cache data fitur yg sudah diambil
+var currentView = 'kependudukan';
+
+/* ---------- format helper ---------- */
+function rb(n){ n=Number(n)||0; return 'Rp '+n.toLocaleString('id-ID'); }
+function rbShort(n){
+  n=Number(n)||0;
+  if(n>=1e9) return 'Rp '+(n/1e9).toFixed(n%1e9===0?0:2).replace('.',',')+' M';
+  if(n>=1e6) return 'Rp '+Math.round(n/1e6)+'jt';
+  if(n>=1e3) return 'Rp '+Math.round(n/1e3)+'rb';
+  return 'Rp '+n;
+}
+function num(n){ return (Number(n)||0).toLocaleString('id-ID'); }
+function pct(n){ var v=Number(n)||0; return (Math.round(v*100)/100).toString().replace('.',',')+'%'; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];}); }
+
+function destroyCharts(){ for(var k in charts){ try{charts[k].destroy();}catch(e){} } charts={}; }
+function el(id){ return document.getElementById(id); }
+
+/* ---------- INIT ---------- */
+document.addEventListener('DOMContentLoaded', function(){
+  bindNav();
+  bindUI();
+  google.script.run.withSuccessHandler(applyProfil).getProfilDesa();
+  selectView('kependudukan');
+});
+
+function applyProfil(p){
+  if(!p) return;
+  el('villageName').textContent = p.nama;
+  el('villageCode').textContent = '#'+p.kode;
+  el('adminName').textContent = p.admin;
+  el('adminRole').textContent = p.peran;
+}
+
+function bindUI(){
+  el('themeToggle').addEventListener('click', function(){
+    var cur = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', cur==='dark'?'':'dark');
+    this.textContent = cur==='dark' ? '\u263e' : '\u2600';
+    if(cache[currentView]) renderView(currentView, cache[currentView]); // re-render utk warna chart
+  });
+  el('hamburger').addEventListener('click', function(){ el('app').classList.toggle('nav-open'); });
+  var cb = el('collapseBtn'); if(cb) cb.addEventListener('click', function(){ el('app').classList.toggle('nav-open'); });
+}
+
+function bindNav(){
+  // parent dashboard toggle
+  document.querySelectorAll('.nav-parent').forEach(function(p){
+    p.addEventListener('click', function(){ p.classList.toggle('open'); });
+  });
+  // sub views
+  document.querySelectorAll('.nav-sub').forEach(function(s){
+    s.addEventListener('click', function(e){ e.stopPropagation(); selectView(s.getAttribute('data-view'), s); });
+  });
+  // top-level items
+  document.querySelectorAll('.nav-item:not(.nav-parent)').forEach(function(it){
+    it.addEventListener('click', function(){ selectView(it.getAttribute('data-view'), it); });
+  });
+}
+
+function setActive(node){
+  document.querySelectorAll('.nav-sub,.nav-item').forEach(function(n){ n.classList.remove('active'); });
+  if(node) node.classList.add('active');
+}
+
+/* ---------- ROUTER (LAZY LOAD) ---------- */
+function selectView(view, node){
+  currentView = view;
+  setActive(node);
+  el('app').classList.remove('nav-open');
+  destroyCharts();
+
+  if(view==='soon'){ renderSoon(); return; }
+
+  if(cache[view]){ renderView(view, cache[view]); return; }
+
+  el('content').innerHTML = '<div class="loader"><div class="spinner"></div><span>Memuat data\u2026</span></div>';
+  var fnMap = {
+    kependudukan:'getKependudukan', pbb:'getPBB', bansos:'getBansos',
+    pembangunan:'getPembangunan', siskeudes:'getSiskeudes'
+  };
+  var fn = fnMap[view];
+  if(!fn){ renderSoon(); return; }
+  google.script.run
+    .withSuccessHandler(function(data){ cache[view]=data; if(currentView===view) renderView(view,data); })
+    .withFailureHandler(function(err){ el('content').innerHTML = '<div class="empty"><div class="em-ic">\u26a0\ufe0f</div><h3>Gagal memuat data</h3><p>'+esc(err && err.message)+'</p></div>'; })
+    [fn]();
+}
+
+function renderView(view, data){
+  destroyCharts();
+  if(view==='kependudukan') return renderKependudukan(data);
+  if(view==='pbb') return renderPBB(data);
+  if(view==='bansos') return renderBansos(data);
+  if(view==='pembangunan') return renderPembangunan(data);
+  if(view==='siskeudes') return renderSiskeudes(data);
+}
+
+/* ---------- shared builders ---------- */
+function statCard(ic,cls,val,lbl){
+  return '<div class="stat-card"><div class="stat-ic '+cls+'">'+ic+'</div><div class="stat-meta"><div class="stat-val">'+val+'</div><div class="stat-lbl">'+lbl+'</div></div></div>';
+}
+function panel(title,inner,filterHtml){
+  return '<div class="panel"><div class="panel-head"><div class="panel-title">'+title+'</div>'+(filterHtml||'')+'</div>'+inner+'</div>';
+}
+function legendHtml(items){
+  return '<div class="legend">'+items.map(function(i){return '<span><i style="background:'+i.c+'"></i>'+esc(i.t)+'</span>';}).join('')+'</div>';
+}
+function gridColor(){ return getComputedStyle(document.documentElement).getPropertyValue('--border')||'#eef1f6'; }
+function tickColor(){ return getComputedStyle(document.documentElement).getPropertyValue('--muted')||'#8a93a6'; }
+
+/* =====================================================================
+ *  KEPENDUDUKAN
+ * ===================================================================== */
+function renderKependudukan(d){
+  var r=d.ringkasan||{};
+  var html =
+    '<div class="page-title">Statistik Penduduk</div>'+
+    '<div class="stat-row">'+
+      statCard('\uD83D\uDC65','blue',num(r['Jiwa']),'Jiwa')+
+      statCard('\uD83C\uDFE0','purple',num(r['Kepala Keluarga']),'Kepala Keluarga')+
+      statCard('\u2642','green',num(r['Laki-laki']),'Laki-laki')+
+      statCard('\u2640','pink',num(r['Perempuan']),'Perempuan')+
+    '</div>'+
+    '<div class="grid-2">'+
+      panel('Pekerjaan Penduduk','<div class="chart-box"><canvas id="cPekerjaan"></canvas></div>')+
+      panel('Statistik Agama', agamaList(d.agama))+
+    '</div>'+
+    '<div class="grid-2">'+
+      panel('Pendidikan Penduduk','<div class="chart-box"><canvas id="cPendidikan"></canvas></div>')+
+      panel('Penduduk Mampu dan Tidak Mampu','<div class="gauge-wrap"><div class="chart-box sm" style="height:230px;width:100%"><canvas id="cMampu"></canvas></div>'+gaugeFoot(d.kesejahteraan)+'</div>')+
+    '</div>';
+  el('content').innerHTML = html;
+
+  hBar('cPekerjaan', d.pekerjaan.map(function(x){return x.Pekerjaan;}), d.pekerjaan.map(function(x){return x.Jumlah;}), PALETTE.blue, ' Jiwa');
+  hBar('cPendidikan', d.pendidikan.map(function(x){return x.Pendidikan;}), d.pendidikan.map(function(x){return x.Jumlah;}), PALETTE.green, ' Jiwa');
+  gaugeMampu('cMampu', d.kesejahteraan);
+}
+function agamaList(rows){
+  var icons={'Islam':'\u262a','Kristen':'\u271d','Katolik':'\u271d','Hindu':'\uD83D\uDD49','Buddha':'\u2638','Konghucu':'\u262f'};
+  return '<div class="minilist">'+rows.map(function(x){
+    return '<div class="minirow"><div class="ic">'+(icons[x.Agama]||'\u25cf')+'</div><div><div class="v">'+num(x.Jumlah)+'</div><div class="l">'+esc(x.Agama)+'</div></div></div>';
+  }).join('')+'</div>';
+}
+function gaugeFoot(rows){
+  var m=0,t=0; rows.forEach(function(x){ if(x.Kategori==='Mampu')m=x.Jumlah; else t=x.Jumlah; });
+  var tot=m+t||1;
+  return '<div class="gauge-foot"><div><div class="n">'+num(m)+'</div><div class="s">Mampu ('+Math.round(m/tot*100)+'%)</div></div>'+
+         '<div><div class="n">'+num(t)+'</div><div class="s">Tidak Mampu ('+Math.round(t/tot*100)+'%)</div></div></div>';
+}
+function gaugeMampu(id, rows){
+  var m=0,t=0; rows.forEach(function(x){ if(x.Kategori==='Mampu')m=x.Jumlah; else t=x.Jumlah; });
+  var tot=m+t||1, pctM=Math.round(m/tot*100);
+  charts[id]=new Chart(el(id),{type:'doughnut',
+    data:{labels:['Mampu','Tidak Mampu'],datasets:[{data:[m,t],backgroundColor:[PALETTE.blue,PALETTE.track],borderWidth:0}]},
+    options:{rotation:-90,circumference:180,cutout:'78%',plugins:{legend:{display:false},tooltip:{enabled:true}}},
+    plugins:[{id:'ctr',afterDraw:function(c){var x=c.ctx,a=c.chartArea;x.save();x.font='800 26px Inter';x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--ink');x.textAlign='center';x.fillText(pctM+'%',(a.left+a.right)/2,a.bottom-6);x.font='600 12px Inter';x.fillStyle=tickColor();x.fillText('Mampu',(a.left+a.right)/2,a.bottom+14);x.restore();}}]
+  });
+}
+
+/* =====================================================================
+ *  PEMBAYARAN PBB
+ * ===================================================================== */
+function renderPBB(d){
+  var r=d.ringkasan||{};
+  var html=
+    '<div class="page-title">Statistik PBB</div>'+
+    '<div class="stat-row">'+
+      statCard('\uD83C\uDFE6','blue',rb(r['Target']),'Target (Rp)')+
+      statCard('\uD83D\uDC64','purple',rb(r['Realisasi']),'Realisasi (Rp)')+
+      statCard('\uD83D\uDCC8','green',pct(r['Persentase']),'Persentase (%)')+
+      statCard('\uD83C\uDFAF','pink',pct(r['Capaian']),'Capaian (%)')+
+    '</div>'+
+    panel('Realisasi Pembayaran PBB Tahun 2026','<div class="chart-box" style="height:430px"><canvas id="cPbb"></canvas></div>');
+  el('content').innerHTML=html;
+  hBar('cPbb', d.bulanan.map(function(x){return x.Bulan;}), d.bulanan.map(function(x){return x.Realisasi;}), PALETTE.blue, '', true);
+}
+
+/* =====================================================================
+ *  BANSOS
+ * ===================================================================== */
+function renderBansos(d){
+  var r=d.ringkasan||{};
+  var html=
+    '<div class="page-title">Akumulatif Penerima Bansos</div>'+
+    '<div class="stat-row">'+
+      statCard('\uD83D\uDC65','blue',num(r['Penduduk']),'Penduduk')+
+      statCard('\uD83D\uDC64','purple',num(r['Penerima']),'Penerima')+
+      statCard('\uD83D\uDCC8','green',pct(r['Persentase']),'Persentase')+
+      statCard('$','gray',rb(r['Total Bansos']),'Total Bansos')+
+    '</div>'+
+    '<div class="grid-2">'+
+      panel('Penduduk Penerima Bansos','<div class="chart-box" style="height:330px"><canvas id="cBansosJiwa"></canvas></div>'+legendHtml([{c:PALETTE.blue,t:'Jumlah Salur'},{c:PALETTE.green,t:'Salur'},{c:PALETTE.pink,t:'Belum Salur'}]),'<select class="panel-filter"><option>-Filter Tahap-</option></select>')+
+      panel('Penerima Bansos Berdasarkan Kategori','<div class="chart-box sm"><canvas id="cBansosKat"></canvas></div>'+kategoriLegend(d.kategori))+
+    '</div>'+
+    '<div class="grid-1">'+
+      panel('Penduduk Penerima Bansos (Rupiah)','<div class="chart-box" style="height:360px"><canvas id="cBansosRp"></canvas></div>'+legendHtml([{c:PALETTE.blue,t:'Jumlah Salur'},{c:PALETTE.green,t:'Salur'},{c:PALETTE.pink,t:'Belum Salur'}]))+
+    '</div>';
+  el('content').innerHTML=html;
+
+  stackedBar('cBansosJiwa', d.program, 'Program', false);
+  stackedBar('cBansosRp', d.programRp, 'Program', true);
+  doughnutKat('cBansosKat', d.kategori);
+}
+function kategoriLegend(rows){
+  var cols=[PALETTE.blue,PALETTE.blueLite,PALETTE.teal,PALETTE.purple,PALETTE.green,PALETTE.orange];
+  return '<div class="legend">'+rows.map(function(x,i){return '<span><i style="background:'+cols[i%cols.length]+'"></i>'+esc(x.Kategori)+'</span>';}).join('')+'</div>';
+}
+
+/* =====================================================================
+ *  PEMBANGUNAN DESA
+ * ===================================================================== */
+function renderPembangunan(d){
+  var r=d.ringkasan||{};
+  var html=
+    '<div class="page-title">Akumulatif Pembangunan Desa</div>'+
+    '<div class="stat-row" style="grid-template-columns:repeat(3,1fr)">'+
+      statCard('\uD83D\uDC65','blue',num(r['Proyek']),'Proyek')+
+      statCard('\uD83D\uDC64','purple',rb(r['Estimasi Anggaran']),'Estimasi Anggaran')+
+      statCard('\uD83D\uDCC8','green',rb(r['Realisasi Pembiayaan']),'Realisasi Pembiayaan')+
+    '</div>'+
+    '<div class="grid-2">'+
+      panel('Data Proyek','<div class="chart-box"><canvas id="cProyek"></canvas></div>')+
+      panel('Jumlah Proyek Berdasarkan Kategori','<div class="chart-box sm"><canvas id="cProyekKat"></canvas></div>'+kategoriLegend2(d.kategori))+
+    '</div>'+
+    '<div class="grid-1">'+
+      panel('Data Jumlah dan Kategori Proyek', tabelProyek(d.tabel))+
+    '</div>';
+  el('content').innerHTML=html;
+
+  vBar('cProyek', d.bulanan.map(function(x){return x.Bulan;}), d.bulanan.map(function(x){return x.Jumlah;}));
+  doughnutKat('cProyekKat', d.kategori, [PALETTE.blue,PALETTE.green,PALETTE.teal,PALETTE.purple,PALETTE.gray]);
+}
+function kategoriLegend2(rows){
+  var cols=[PALETTE.blue,PALETTE.green,PALETTE.teal,PALETTE.purple,PALETTE.gray];
+  return '<div class="legend">'+rows.map(function(x,i){return '<span><i style="background:'+cols[i%cols.length]+'"></i>'+esc(x.Kategori)+'</span>';}).join('')+'</div>';
+}
+function tabelProyek(rows){
+  var body=rows.map(function(x,i){
+    return '<tr><td>'+(i+1)+'</td><td>'+esc(x.Dusun)+'</td><td>'+num(x.JumlahProyek)+'</td>'+
+      '<td class="num">'+num(x.Infrastruktur)+'</td><td class="num">'+num(x.Pemberdayaan)+'</td>'+
+      '<td class="num">'+num(x.SDA)+'</td><td class="num">'+num(x.Inovasi)+'</td></tr>';
+  }).join('');
+  return '<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>NO</th><th>NAMA DUSUN</th><th>JUMLAH PROYEK</th>'+
+    '<th>INFRASTRUKTUR FISIK</th><th>PEMBERDAYAAN MASYARAKAT</th><th>PENGELOLAAN SDA</th><th>INOVASI &amp; TEKNOLOGI</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+}
+
+/* =====================================================================
+ *  SISKEUDES LINK INTEGRATION
+ * ===================================================================== */
+function renderSiskeudes(d){
+  var r=d.ringkasan||{};
+  var bidangHtml = d.bidang.map(function(b,i){
+    return ''+
+    '<div class="acc-item'+(i===0?' open':'')+'">'+
+      '<div class="acc-head" onclick="this.parentNode.classList.toggle(\'open\')">'+
+        '<div><div class="acc-title">'+esc(b.Bidang)+'</div>'+
+        '<div class="acc-meta"><span>$ Anggaran: <b>'+rb(b.Anggaran)+'</b></span><span>\u21c4 Realisasi: <b>'+rb(b.Realisasi)+'</b></span><span>\u2197 Capaian: <b>'+pct(b.Capaian)+'</b></span></div></div>'+
+        '<div class="acc-arrow">\u2304</div>'+
+      '</div>'+
+      '<div class="acc-body"><div class="acc-body-inner"><div style="font-size:12px;color:var(--muted)">Capaian realisasi terhadap anggaran bidang</div><div class="progress"><i style="width:'+(Number(b.Capaian)||0)+'%"></i></div><div style="margin-top:8px;font-size:12px"><b>'+pct(b.Capaian)+'</b> terealisasi \u00b7 sisa '+rb((Number(b.Anggaran)||0)-(Number(b.Realisasi)||0))+'</div></div></div>'+
+    '</div>';
+  }).join('');
+
+  var subHtml = d.subKeuangan.map(function(s,i){
+    var cls = i===0?'pendapatan':(i===1?'belanja':'pembiayaan');
+    var ic  = i===0?'\uD83D\uDCC8':(i===1?'\uD83D\uDCB8':'\uD83C\uDFE6');
+    return '<div class="sub-card '+cls+'"><div class="sc-head"><div class="sc-title"><span class="sc-ic">'+ic+'</span>'+esc(s.Kategori)+'</div><div class="sc-pct">'+pct(s.Persentase)+'</div></div>'+
+      '<div class="sc-row"><span>Anggaran : <b style="color:var(--ink)">'+rb(s.Anggaran)+'</b></span><span>Realisasi : <b style="color:var(--ink)">'+rb(s.Realisasi)+'</b></span></div>'+
+      '<div class="progress"><i style="width:'+(Number(s.Persentase)||0)+'%"></i></div></div>';
+  }).join('');
+
+  var html=
+    '<div class="page-title">Statistik Siskeudes</div>'+
+    '<div class="stat-row" style="grid-template-columns:repeat(3,1fr)">'+
+      statCard('\uD83C\uDFE6','blue',rb(r['Anggaran']),'Anggaran')+
+      statCard('\uD83D\uDC64','purple',rb(r['Realisasi']),'Realisasi')+
+      statCard('\uD83C\uDFAF','green',pct(r['Presentase']),'Presentase')+
+    '</div>'+
+    '<div class="accordion">'+bidangHtml+'</div>'+
+    '<div class="panel" style="margin-top:16px"><div class="panel-head"><div class="panel-title">Data Sub Keuangan</div></div>'+subHtml+'</div>';
+  el('content').innerHTML=html;
+}
+
+/* =====================================================================
+ *  CHART HELPERS
+ * ===================================================================== */
+function hBar(id, labels, data, color, suffix, money){
+  charts[id]=new Chart(el(id),{type:'bar',
+    data:{labels:labels,datasets:[{data:data,backgroundColor:color,borderRadius:4,barThickness:16}]},
+    options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(c){return money?rb(c.parsed.x):num(c.parsed.x)+(suffix||'');}}},
+        datalabels:false},
+      scales:{x:{grid:{color:gridColor()},ticks:{color:tickColor(),callback:function(v){return money?rbShort(v):v;}}},
+              y:{grid:{display:false},ticks:{color:tickColor(),font:{size:11}}}}}
+  });
+}
+function vBar(id, labels, data){
+  charts[id]=new Chart(el(id),{type:'bar',
+    data:{labels:labels,datasets:[{data:data,backgroundColor:PALETTE.blue,borderRadius:4,maxBarThickness:34}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(c){return num(c.parsed.y)+' proyek';}}}},
+      scales:{x:{grid:{display:false},ticks:{color:tickColor()}},y:{grid:{color:gridColor()},ticks:{color:tickColor(),precision:0}}}}
+  });
+}
+function stackedBar(id, rows, key, money){
+  var labels=rows.map(function(x){return x[key];});
+  charts[id]=new Chart(el(id),{type:'bar',
+    data:{labels:labels,datasets:[
+      {label:'Jumlah Salur',data:rows.map(function(x){return x.JumlahSalur;}),backgroundColor:PALETTE.blue,borderRadius:3,barThickness:18},
+      {label:'Salur',data:rows.map(function(x){return x.Salur;}),backgroundColor:PALETTE.green,borderRadius:3,barThickness:18},
+      {label:'Belum Salur',data:rows.map(function(x){return x.BelumSalur;}),backgroundColor:PALETTE.pink,borderRadius:3,barThickness:18}
+    ]},
+    options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+(money?rb(c.parsed.x):num(c.parsed.x));}}}},
+      scales:{x:{stacked:true,grid:{color:gridColor()},ticks:{color:tickColor(),callback:function(v){return money?rbShort(v):v;}}},
+              y:{stacked:true,grid:{display:false},ticks:{color:tickColor(),font:{size:10.5}}}}}
+  });
+}
+function doughnutKat(id, rows, cols){
+  cols = cols || [PALETTE.blue,PALETTE.blueLite,PALETTE.teal,PALETTE.purple,PALETTE.green,PALETTE.orange];
+  charts[id]=new Chart(el(id),{type:'doughnut',
+    data:{labels:rows.map(function(x){return x.Kategori;}),datasets:[{data:rows.map(function(x){return x.Jumlah;}),backgroundColor:cols,borderWidth:2,borderColor:getComputedStyle(document.documentElement).getPropertyValue('--card')}]},
+    options:{responsive:true,maintainAspectRatio:false,cutout:'62%',
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:function(c){var t=c.dataset.data.reduce(function(a,b){return a+b;},0);return c.label+': '+num(c.parsed)+' ('+Math.round(c.parsed/t*100)+'%)';}}},
+        datalabels:false}}
+  });
+}
+
+/* ---------- PLACEHOLDER (fitur lain dikosongkan) ---------- */
+function renderSoon(){
+  el('content').innerHTML =
+    '<div class="empty"><div class="em-ic">\uD83D\uDEE0\uFE0F</div>'+
+    '<span class="badge-soon">Segera Hadir</span>'+
+    '<h3>Fitur ini belum diaktifkan</h3>'+
+    '<p>Saat ini sistem fokus pada <b>Dashboard Monitoring</b> dan <b>Siskeudes Link Integration</b> untuk Desa Batu Atas Liwu. Fitur lainnya akan diaktifkan pada tahap berikutnya.</p></div>';
+}
+</script>

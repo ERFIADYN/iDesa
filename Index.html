@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <title>iDESA - Desa Batu Atas Liwu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <?!= include('Stylesheet'); ?>
+</head>
+<body>
+  <div class="app" id="app">
+
+    <!-- ============ SIDEBAR ============ -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">i<span>DESA</span></div>
+        <button class="brand-collapse" id="collapseBtn" title="Sembunyikan menu">⊕</button>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-section">HOME</div>
+
+        <!-- Dashboard (Monitoring) parent -->
+        <div class="nav-item nav-parent open" data-group="dashboard">
+          <span class="nav-ic">▦</span>
+          <span class="nav-label">Dashboard</span>
+          <span class="nav-caret">⌄</span>
+        </div>
+        <div class="nav-children" data-children="dashboard">
+          <div class="nav-sub active" data-view="kependudukan">Kependudukan</div>
+          <div class="nav-sub" data-view="pbb">Pembayaran PBB</div>
+          <div class="nav-sub" data-view="siskeudes">Siskeudes Link</div>
+          <div class="nav-sub" data-view="bansos">Bansos</div>
+          <div class="nav-sub" data-view="pembangunan">Pembangunan Desa</div>
+        </div>
+
+        <!-- Placeholder menus (kosong dulu) -->
+        <div class="nav-item" data-view="soon"><span class="nav-ic">◉</span><span class="nav-label">Desa</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">◑</span><span class="nav-label">Manajemen Pengguna</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">⌗</span><span class="nav-label">Data Penduduk</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">▤</span><span class="nav-label">Pemerintahan Desa</span><span class="nav-caret">›</span></div>
+
+        <div class="nav-section">TATA KELOLA</div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">✉</span><span class="nav-label">Pelayanan Surat</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">□</span><span class="nav-label">IDM</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">✉</span><span class="nav-label">Kemasyarakatan</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">⌂</span><span class="nav-label">Administrasi Desa</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">☷</span><span class="nav-label">Administrasi BPD</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">☷</span><span class="nav-label">Rekap Absensi</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">ⓘ</span><span class="nav-label">Informasi Desa</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">⛁</span><span class="nav-label">Pengaduan</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">⌗</span><span class="nav-label">Manajemen Berita</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">▤</span><span class="nav-label">PBB</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">$</span><span class="nav-label">BLTDD</span><span class="nav-caret">›</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">∿</span><span class="nav-label">Aktivitas Pengguna</span></div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">▤</span><span class="nav-label">IDrive</span></div>
+
+        <div class="nav-section">INFORMASI PUBLIK</div>
+        <div class="nav-item" data-view="soon"><span class="nav-ic">⌘</span><span class="nav-label">Produk Unggulan Desa</span><span class="nav-caret">›</span></div>
+      </nav>
+    </aside>
+
+    <!-- ============ MAIN ============ -->
+    <div class="main">
+      <header class="topbar">
+        <button class="hamburger" id="hamburger">≡</button>
+        <button class="theme-toggle" id="themeToggle" title="Mode gelap/terang">☾</button>
+        <div class="village">
+          <div class="village-name" id="villageName">BATU ATAS LIWU</div>
+          <div class="village-code" id="villageCode">#7406062006</div>
+        </div>
+        <div class="topbar-right">
+          <div class="bell">🔔<span class="bell-dot">0</span></div>
+          <div class="admin">
+            <div class="admin-name" id="adminName">Admin Desa Batu Atas Liwu</div>
+            <div class="admin-role" id="adminRole">Super Admin Desa</div>
+          </div>
+          <div class="avatar">👤</div>
+        </div>
+      </header>
+
+      <main class="content" id="content">
+        <!-- view dirender oleh JavaScript -->
+        <div class="loader"><div class="spinner"></div><span>Memuat data…</span></div>
+      </main>
+    </div>
+  </div>
+
+  <?!= include('JavaScript'); ?>
+</body>
+</html>
